@@ -4,6 +4,8 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.sawiq.collins.paper.model.Screen;
+import org.sawiq.collins.paper.model.Viewing;
+import org.sawiq.collins.paper.room.PrivateRoom;
 import org.sawiq.collins.paper.util.YouTubeQuality;
 
 import java.io.File;
@@ -12,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.Base64;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.IntSupplier;
+import java.util.logging.Logger;
 
 public final class ScreenStore {
     private final Map<String, Screen> screens = new ConcurrentHashMap<>();
@@ -26,12 +30,27 @@ public final class ScreenStore {
      * no owner and is managed by admins only.
      */
     private final Map<String, Owner> owners = new ConcurrentHashMap<>();
-    private final JavaPlugin plugin;
+
+    /** Screen name (lower case) -> who sees and hears it; kept beside the screens for the same reason. */
+    private final Map<String, Viewing> viewings = new ConcurrentHashMap<>();
+
+    /** The server-wide loudness and hear radius somebody set, or null = as shipped / as in config.yml. */
+    private volatile Float globalVolume;
+    private volatile Integer hearRadius;
+
     private final File file;
+    private final Logger logger;
+    private final IntSupplier defaultQuality;
 
     public ScreenStore(JavaPlugin plugin) {
-        this.plugin = plugin;
-        this.file = new File(plugin.getDataFolder(), "screens.yml");
+        this(new File(plugin.getDataFolder(), "screens.yml"), plugin.getLogger(),
+                () -> plugin.getConfig().getInt("video.defaultYouTubeQuality", YouTubeQuality.DEFAULT));
+    }
+
+    ScreenStore(File file, Logger logger, IntSupplier defaultQuality) {
+        this.file = file;
+        this.logger = logger;
+        this.defaultQuality = defaultQuality;
     }
 
     public Collection<Screen> all() {
@@ -48,6 +67,7 @@ public final class ScreenStore {
 
     public Screen remove(String name) {
         owners.remove(name.toLowerCase());
+        viewings.remove(name.toLowerCase());
         return screens.remove(name.toLowerCase());
     }
 
@@ -62,6 +82,31 @@ public final class ScreenStore {
         else owners.put(name.toLowerCase(), owner);
     }
 
+    /** Who sees and hears the screen; never null. */
+    public Viewing viewing(String name) {
+        return viewings.getOrDefault(name.toLowerCase(), Viewing.DEFAULT);
+    }
+
+    public void setViewing(String name, Viewing viewing) {
+        viewings.put(name.toLowerCase(), viewing);
+    }
+
+    public Float globalVolume() {
+        return globalVolume;
+    }
+
+    public void setGlobalVolume(Float volume) {
+        this.globalVolume = volume;
+    }
+
+    public Integer hearRadius() {
+        return hearRadius;
+    }
+
+    public void setHearRadius(Integer radius) {
+        this.hearRadius = radius;
+    }
+
     public int countOwnedBy(UUID id) {
         int n = 0;
         for (Owner o : owners.values()) {
@@ -73,9 +118,14 @@ public final class ScreenStore {
     public void load() {
         screens.clear();
         owners.clear();
+        viewings.clear();
+        globalVolume = null;
+        hearRadius = null;
         if (!file.exists()) return;
 
         FileConfiguration cfg = YamlConfiguration.loadConfiguration(file);
+        if (cfg.isSet("globalVolume")) globalVolume = (float) Math.max(0, Math.min(2, cfg.getDouble("globalVolume", 1)));
+        if (cfg.isSet("hearRadius")) hearRadius = Math.max(1, Math.min(512, cfg.getInt("hearRadius")));
         if (!cfg.isConfigurationSection("screens")) return;
 
         for (String key : Objects.requireNonNull(cfg.getConfigurationSection("screens")).getKeys(false)) {
@@ -83,7 +133,7 @@ public final class ScreenStore {
             String name = cfg.getString(path + "name", key);
             String world = cfg.getString(path + "world", "world");
             int defaultYoutubeQuality = YouTubeQuality.sanitize(
-                    plugin.getConfig().getInt("video.defaultYouTubeQuality", YouTubeQuality.DEFAULT),
+                    defaultQuality.getAsInt(),
                     YouTubeQuality.DEFAULT
             );
 
@@ -122,20 +172,44 @@ public final class ScreenStore {
                 try {
                     setOwner(name, new Owner(UUID.fromString(ownerId), cfg.getString(path + "ownerName", "?")));
                 } catch (IllegalArgumentException e) {
-                    plugin.getLogger().warning("screens.yml: screen '" + name + "' has a broken owner '" + ownerId
+                    logger.warning("screens.yml: screen '" + name + "' has a broken owner '" + ownerId
                             + "'; treating it as having no owner.");
                 }
             }
+
+            UUID speaker = null;
+            try {
+                if (cfg.isSet(path + "speaker")) speaker = UUID.fromString(cfg.getString(path + "speaker", ""));
+            } catch (IllegalArgumentException e) {
+                logger.warning("screens.yml: screen '" + name + "' has a broken speaker; everybody hears it.");
+            }
+            PrivateRoom room = null;
+            boolean hidden = cfg.getBoolean(path + "private", false);
+            try {
+                if (hidden) room = PrivateRoom.fromText(cfg.getString(path + "privateRoom", ""));
+            } catch (IllegalArgumentException e) {
+                logger.warning("screens.yml: the room of the private screen '" + name + "' is missing or broken;"
+                        + " nobody is shown the screen until its owner points the TV Remote at it in the room.");
+            }
+            setViewing(name, new Viewing(
+                    hidden,
+                    room,
+                    speaker,
+                    speaker == null ? "" : cfg.getString(path + "speakerName", "?"),
+                    Integer.signum(cfg.getInt(path + "front", 0))));
         }
     }
 
     public void save() {
-        if (!plugin.getDataFolder().exists() && !plugin.getDataFolder().mkdirs()) {
-            plugin.getLogger().warning("Failed to create data folder");
+        File folder = file.getParentFile();
+        if (!folder.exists() && !folder.mkdirs()) {
+            logger.warning("Failed to create data folder");
             return;
         }
 
         YamlConfiguration cfg = new YamlConfiguration();
+        if (globalVolume != null) cfg.set("globalVolume", Double.parseDouble(globalVolume.toString())); // 0.8, not 0.800000011920929
+        if (hearRadius != null) cfg.set("hearRadius", hearRadius);
         for (Screen s : all()) {
             String key = safeKey(s.name());
             String path = "screens." + key + ".";
@@ -158,12 +232,22 @@ public final class ScreenStore {
                 cfg.set(path + "owner", owner.id().toString());
                 cfg.set(path + "ownerName", owner.name());
             }
+            // Only what differs from the default, so the file of a server that
+            // uses none of it looks as before.
+            Viewing viewing = viewing(s.name());
+            if (viewing.hidden()) cfg.set(path + "private", true);
+            if (viewing.room() != null) cfg.set(path + "privateRoom", viewing.room().toText());
+            if (viewing.speaker() != null) {
+                cfg.set(path + "speaker", viewing.speaker().toString());
+                cfg.set(path + "speakerName", viewing.speakerName());
+            }
+            if (viewing.front() != 0) cfg.set(path + "front", viewing.front());
         }
 
         try {
             cfg.save(file);
         } catch (IOException e) {
-            plugin.getLogger().warning("Failed to save screens.yml: " + e.getMessage());
+            logger.warning("Failed to save screens.yml: " + e.getMessage());
         }
     }
 

@@ -3,8 +3,11 @@ package org.sawiq.collins.paper;
 import org.bukkit.Bukkit;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.sawiq.collins.paper.command.CollinsCommand;
 import org.sawiq.collins.paper.command.ScreenActions;
@@ -16,6 +19,7 @@ import org.sawiq.collins.paper.panel.PanelManager;
 import org.sawiq.collins.paper.protect.BuildProtection;
 import org.sawiq.collins.paper.remote.RemoteController;
 import org.sawiq.collins.paper.remote.RemoteItem;
+import org.sawiq.collins.paper.room.Rooms;
 import org.sawiq.collins.paper.selection.SelectionService;
 import org.sawiq.collins.paper.selection.SelectionVisualizer;
 import org.sawiq.collins.paper.state.CollinsRuntimeState;
@@ -37,6 +41,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
 
+    private static final long ROOM_CHECK_TICKS = 10L;
+
     private ScreenStore store;
     private PlaylistStore playlistStore;
     private TitleStore titles;
@@ -46,6 +52,7 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
     private Lang lang;
     private UrlPolicy urlPolicy;
     private PanelManager panels;
+    private Rooms rooms;
     private ScreenActions screenActions;
     private RemoteController remoteController;
     private RemoteItem remoteItem;
@@ -102,12 +109,24 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
         stopScreensWithDisallowedUrls();
 
         runtime = new CollinsRuntimeState();
+        if (store.globalVolume() != null) runtime.globalVolume = store.globalVolume();
+        runtime.hearRadius = store.hearRadius() != null ? store.hearRadius() : defaultHearRadius();
+        // Nobody knows any more how far a video was when the server stopped. One
+        // that is still on starts now, for all: without a start time every client
+        // would begin it at 0:00 whenever the screen comes into its sight.
+        for (Screen s : store.all()) {
+            if (s.playing() && s.mp4Url() != null && !s.mp4Url().isBlank()) runtime.restartPlayback(s.name());
+        }
         selection = new SelectionService();
 
-        messenger = new CollinsMessenger(this, store, runtime, moddedPlayers, outdatedModdedPlayers, urlPolicy);
+        // Who is in the room with which screen.
+        rooms = new Rooms(this, store, runtime, moddedPlayers::contains);
+        Bukkit.getPluginManager().registerEvents(rooms, this);
+
+        messenger = new CollinsMessenger(this, store, runtime, rooms, moddedPlayers, outdatedModdedPlayers, urlPolicy);
 
         // One set of screen actions, two ways in: /collins and the TV Remote.
-        screenActions = new ScreenActions(this, store, playlistStore, messenger, selection, runtime, lang, urlPolicy,
+        screenActions = new ScreenActions(this, store, playlistStore, messenger, selection, runtime, rooms, lang, urlPolicy,
                 new BuildProtection(getLogger()));
         remoteItem = new RemoteItem(this, lang);
         remoteController = new RemoteController(this, store, runtime, screenActions, selection, remoteItem, lang);
@@ -157,6 +176,8 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
         if (syncBroadcastIntervalTicks > 0) {
             Bukkit.getGlobalRegionScheduler().runAtFixedRate(this, t -> broadcastActiveSync(), syncBroadcastIntervalTicks, syncBroadcastIntervalTicks);
         }
+
+        Bukkit.getGlobalRegionScheduler().runAtFixedRate(this, t -> followPlayers(), ROOM_CHECK_TICKS, ROOM_CHECK_TICKS);
 
         // Periodic memory hygiene. Without this the FFprobe duration /
         // failure caches and the per-player command rate-limit map grow
@@ -342,15 +363,20 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
     }
 
     private void broadcastActiveSync() {
-        if (Bukkit.getOnlinePlayers().isEmpty()) {
-            return;
-        }
-        for (Screen screen : store.all()) {
-            if (screen.playing() && screen.mp4Url() != null && !screen.mp4Url().isBlank()) {
-                messenger.broadcastSync();
-                return;
-            }
-        }
+        messenger.sendActiveSync();
+    }
+
+    /** Looks who went in or out of a screen's room and tells those for whom something changed. */
+    private void followPlayers() {
+        var players = Bukkit.getOnlinePlayers();
+        if (players.isEmpty() || store.all().isEmpty()) return;
+        rooms.update(players);
+        for (var p : players) messenger.sendIfChanged(p);
+    }
+
+    /** {@code sound.radius} in config.yml, used until somebody sets another with the remote or the command. */
+    public int defaultHearRadius() {
+        return Math.max(1, Math.min(512, getConfig().getInt("sound.radius", CollinsRuntimeState.DEFAULT_HEAR_RADIUS)));
     }
 
     public int defaultYoutubeQuality() {
@@ -617,6 +643,9 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
         if (selection != null) {
             selection.forgetMissingPlayers(online);
         }
+        if (rooms != null) {
+            rooms.forgetMissingPlayers(online);
+        }
     }
 
     /**
@@ -878,6 +907,19 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
                     "After changing these, /collins panel refresh applies them without a restart."));
             changed = true;
         }
+        if (!cfg.isSet("sound.radius")) {
+            cfg.set("sound.radius", CollinsRuntimeState.DEFAULT_HEAR_RADIUS);
+            cfg.set("sound.pictureRadius", 48);
+            cfg.set("sound.maxRoomBlocks", 40000);
+            cfg.set("sound.graceSeconds", 4);
+            cfg.setComments("sound", java.util.List.of(
+                    "A screen is heard in the closed room it stands in and nowhere else (since 1.11.0).",
+                    "radius: how far it is heard, in blocks, where it stands in no closed room.",
+                    "pictureRadius: how near other players still see the picture, without sound (not of private screens).",
+                    "maxRoomBlocks: a room with more blocks of air than this does not count as one.",
+                    "graceSeconds: how long the sound goes on after somebody left the room."));
+            changed = true;
+        }
         if (!cfg.isSet("remote.item_model")) {
             cfg.set("remote.item_model", "collins:tv_remote");
             cfg.setComments("remote.item_model", java.util.List.of(
@@ -893,7 +935,7 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
         if (changed) {
             saveConfig();
             getLogger().info("config.yml: added the settings introduced since it was written"
-                    + " (security.*, screens.*, remote.*).");
+                    + " (security.*, screens.*, sound.*, remote.*).");
         }
     }
 
@@ -1093,9 +1135,30 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
         }, null, 40L);
     }
 
+    /**
+     * At once, without the grace of the doorway: the client mod takes a screen
+     * of a world it does not know for one that is everywhere.
+     */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onChangedWorld(PlayerChangedWorldEvent e) {
+        rooms.moved(e.getPlayer());
+        messenger.sendSync(e.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTeleport(PlayerTeleportEvent e) {
+        var player = e.getPlayer();
+        player.getScheduler().run(this, t -> {
+            rooms.moved(player);
+            messenger.sendIfChanged(player);
+        }, null);
+    }
+
     @EventHandler
     public void onQuit(PlayerQuitEvent e) {
         UUID uuid = e.getPlayer().getUniqueId();
+        rooms.forgetPlayer(uuid);
+        messenger.forgetPlayer(uuid);
         moddedPlayerVersions.remove(uuid);
         outdatedModdedPlayers.remove(uuid);
         // The "you have a Modrinth update" notification is shown at most

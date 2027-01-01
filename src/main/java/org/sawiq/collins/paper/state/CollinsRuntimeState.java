@@ -6,9 +6,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class CollinsRuntimeState {
     private static final long END_GRACE_MS = 250L;
+    public static final int DEFAULT_HEAR_RADIUS = 24;
 
     public volatile float globalVolume = 1.0f;
-    public volatile int hearRadius = 100;
+    /** How far a screen that stands in no closed room is heard, in blocks. */
+    public volatile int hearRadius = DEFAULT_HEAR_RADIUS;
 
     public static final class Playback {
         public volatile long startEpochMs = 0; // когда "пошло"

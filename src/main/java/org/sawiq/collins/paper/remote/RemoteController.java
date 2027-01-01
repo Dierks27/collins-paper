@@ -198,6 +198,7 @@ public final class RemoteController implements Listener {
         if (leftClick) return;
 
         Screen looked = findLookedAt(p);
+        if (looked != null && !actions.mayKnow(p, looked) && !actions.giveRoomAgain(p, looked)) looked = null;
         if (looked != null) {
             // Someone else's screen: say whose it is instead of opening it.
             if (actions.requireOwnScreen(p, looked.name()) == null) return;
@@ -313,8 +314,10 @@ public final class RemoteController implements Listener {
     private void askScreenName(Player p) {
         ask(p, "remote.new.name_prompt", (player, name) -> {
             if (!isSelecting(player)) return;
-            if (store.get(name) != null) {
-                lang.send(player, "remote.new.name_taken", lang.vars("name", name));
+            Screen taken = store.get(name);
+            if (taken != null) {
+                lang.send(player, actions.mayKnow(player, taken) ? "remote.new.name_taken" : "error.name_unavailable",
+                        lang.vars("name", name));
                 askScreenName(player);
                 return;
             }
