@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * The rules for what one player is told: which screens, and which of them
@@ -33,15 +34,23 @@ public final class Audience {
         boolean canHear(UUID player, Screen screen);
     }
 
+    /**
+     * How much farther than where a picture appears it goes on. A screen that
+     * goes and comes back starts over, so walking along the edge must not
+     * switch it off and on.
+     */
+    public static final int PICTURE_MARGIN = 16;
+
+    /** @param had whether the player has the screen already, and only loses it beyond the margin */
     public static List<Shown> shownTo(Viewer v, Collection<Screen> screens, Function<Screen, Viewing> viewings,
-                                      Seats seats, int pictureRadius) {
+                                      Seats seats, int pictureRadius, Predicate<Screen> had) {
         List<Shown> shown = new ArrayList<>();
         for (Screen s : screens) {
             if (!s.world().equals(v.world())) continue;
             Viewing viewing = viewings.apply(s);
             if (seats.isIn(v.id(), s)) {
                 shown.add(new Shown(s, hears(v.id(), s, viewing, seats)));
-            } else if (!viewing.hidden() && distance(v, s) <= pictureRadius) {
+            } else if (!viewing.hidden() && distance(v, s) <= pictureRadius + (had.test(s) ? PICTURE_MARGIN : 0)) {
                 shown.add(new Shown(s, false));
             }
         }
@@ -59,9 +68,7 @@ public final class Audience {
         return speaker == null || speaker.equals(player) || !seats.canHear(speaker, s);
     }
 
-    /** From the middle of the screen, as the client mod measures it. */
     public static double distance(Viewer v, Screen s) {
-        double[] m = RoomSearch.middleOf(s);
-        return Math.sqrt(Math.pow(v.x() - m[0], 2) + Math.pow(v.y() - m[1], 2) + Math.pow(v.z() - m[2], 2));
+        return RoomSearch.distance(s, v.x(), v.y(), v.z());
     }
 }

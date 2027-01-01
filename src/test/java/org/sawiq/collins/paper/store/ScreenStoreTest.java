@@ -6,10 +6,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.sawiq.collins.paper.model.Screen;
 import org.sawiq.collins.paper.model.Viewing;
+import org.sawiq.collins.paper.room.PrivateRoom;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.BitSet;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -39,7 +41,10 @@ class ScreenStoreTest {
     void keepsWhoHearsAScreenAndTheServerWideSettings() {
         ScreenStore s = store();
         s.put(TV);
-        s.setViewing("tV", new Viewing(true, ANN, "Ann", -1));
+        BitSet blocks = new BitSet();
+        blocks.set(3, 50);
+        PrivateRoom room = new PrivateRoom(-5, -60, 7, 4, 3, 5, blocks);
+        s.setViewing("tV", new Viewing(true, room, ANN, "Ann", -1));
         s.setGlobalVolume(0.7f);
         s.setHearRadius(30);
         s.save();
@@ -48,7 +53,7 @@ class ScreenStoreTest {
         ScreenStore again = store();
         again.load();
         assertEquals(TV, again.get("tv"));
-        assertEquals(new Viewing(true, ANN, "Ann", -1), again.viewing("TV"));
+        assertEquals(new Viewing(true, room, ANN, "Ann", -1), again.viewing("TV"));
         assertEquals(0.7f, again.globalVolume());
         assertEquals(30, again.hearRadius());
 
@@ -107,12 +112,13 @@ class ScreenStoreTest {
                   dHY:
                     name: tv
                     private: true
+                    privateRoom: 1,2,3,4,5,6,AAAA
                     speaker: nobody
                     front: 7
                 """);
         ScreenStore s = store();
         s.load();
-        assertEquals(new Viewing(true, null, "", 1), s.viewing("tv"));
+        assertEquals(new Viewing(true, null, null, "", 1), s.viewing("tv"));
         assertEquals(2f, s.globalVolume());
         assertEquals(1, s.hearRadius());
     }

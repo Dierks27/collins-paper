@@ -108,16 +108,6 @@ public final class Lang {
                 changed = true;
             }
 
-            // The hear radius has a default of its own since 1.11.0, no longer 100.
-            for (String key : new String[]{"cmd.hear_radius.reset", "remote.list.radius.lore"}) {
-                String shipped = defaults.getString(key);
-                String onDisk = fileCfg.getString(key);
-                if (shipped != null && onDisk != null && missing(shipped, onDisk, "{default}")) {
-                    fileCfg.set(key, shipped);
-                    changed = true;
-                }
-            }
-
             if (changed) {
                 try {
                     fileCfg.save(outFile);

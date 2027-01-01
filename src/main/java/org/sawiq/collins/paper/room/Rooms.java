@@ -16,6 +16,7 @@ import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.sawiq.collins.paper.model.Screen;
+import org.sawiq.collins.paper.model.Viewing;
 import org.sawiq.collins.paper.state.CollinsRuntimeState;
 import org.sawiq.collins.paper.store.ScreenStore;
 
@@ -31,8 +32,8 @@ import java.util.function.Predicate;
 /**
  * Keeps every screen's closed room ({@link RoomSearch}) and who is in it
  * ({@link Presence}) up to date. Where a screen stands in no closed room,
- * everybody within the hear radius counts as being there, unless the screen is
- * private: then nobody does, until it has a closed room again.
+ * everybody on that side within the hear radius counts as being there. A
+ * private screen has the room it was given ({@link PrivateRoom}) and no other.
  *
  * <p>A room is looked for when a player comes near, again every
  * {@link #LOOK_AGAIN_MS} (not every plugin announces the blocks it changes)
@@ -45,7 +46,7 @@ public final class Rooms implements Listener, Audience.Seats {
     private static final long AFTER_CHANGE_MS = 1_000L;
     private static final long REST_MS = 5_000L;
     /** Blocks looked at per tick and screen. */
-    private static final int BLOCKS_PER_TICK = 4_000;
+    private static final int BLOCKS_PER_TICK = 2_000;
     /** How near a player or a changed block has to be to matter, in blocks. */
     private static final int NEARBY = 96;
 
@@ -54,10 +55,8 @@ public final class Rooms implements Listener, Audience.Seats {
         final Screen shape;
         final int front;
         final Presence presence;
-        volatile List<Room> rooms = List.of();
-        /** Of a private screen: the room as it was when it became private (or was first found after a start). */
-        volatile Room agreed;
-        /** Whether it was looked for at all yet. */
+        volatile Surroundings found = Surroundings.NONE;
+        /** Whether it was looked for at all yet. Until then nobody is there: no start begins with sound next door. */
         volatile boolean looked;
         volatile boolean looking;
         volatile long lookAtMs;
@@ -72,8 +71,8 @@ public final class Rooms implements Listener, Audience.Seats {
             }
             // Only the front became known: whoever is in the room stays in it.
             this.presence = old.presence;
-            this.rooms = old.rooms.stream().filter(r -> r.side() == front).toList();
-            this.looked = old.looked && rooms.isEmpty() == old.rooms.isEmpty();
+            this.found = old.found.on(front);
+            this.looked = !found.equals(Surroundings.NONE);
         }
 
         boolean sameShape(Screen s) {
@@ -128,16 +127,20 @@ public final class Rooms implements Listener, Audience.Seats {
                 .toList();
     }
 
-    /** The screen's closed rooms, empty when it has none. */
-    public List<Room> roomsOf(Screen s) {
-        return known(s).rooms;
+    public Surroundings surroundingsOf(Screen s) {
+        return known(s).found;
     }
 
-    /** The farthest corner of any room of this screen, for the radius the client mod is given. */
+    /** How far off somebody can be who hears this screen, for the radius the client mod is given. */
     public double reachOf(Screen s) {
-        double reach = 0;
-        for (Room r : known(s).rooms) reach = Math.max(reach, r.reach());
-        return reach;
+        return known(s).found.reach(runtime.hearRadius);
+    }
+
+    /** The side the player watches this screen from, or 0 when that cannot be told (see {@link Surroundings#frontFor}). */
+    public int frontFor(Player p, Screen s) {
+        if (!p.getWorld().getName().equals(s.world())) return 0;
+        Location eye = p.getEyeLocation();
+        return known(s).found.frontFor(s, eye.getX(), eye.getY(), eye.getZ(), runtime.hearRadius);
     }
 
     /**
@@ -158,11 +161,15 @@ public final class Rooms implements Listener, Audience.Seats {
         return rooms.get(0);
     }
 
+    /** The room as a private screen keeps it, or null when it is too winding for that. */
+    public PrivateRoom keep(World world, Room room) {
+        return PrivateRoom.of(room, new WorldBlocks(world));
+    }
+
     /** Takes over the room {@link #lookNow} found; the screen's front has to be that side by now. */
     public void settle(Screen s, Room room) {
         Known k = known(s);
-        k.rooms = List.of(room);
-        k.agreed = room;
+        k.found = new Surroundings(List.of(room), Set.of());
         k.looked = true;
         for (Player p : Bukkit.getOnlinePlayers()) place(p, s);
     }
@@ -208,20 +215,11 @@ public final class Rooms implements Listener, Audience.Seats {
     }
 
     private Room.Place placeOf(Player p, Screen s, Known k) {
-        if (k.rooms.isEmpty()) {
-            // Not looked yet: nobody, for a moment. Otherwise every start
-            // would begin with sound in the rooms next door.
-            boolean open = k.looked && !store.viewing(s.name()).hidden();
-            return open && Audience.distance(viewer(p), s) <= runtime.hearRadius ? Room.Place.IN : Room.Place.OUT;
-        }
         // The eyes, not the feet: somebody sitting has their feet in the floor.
         Location eye = p.getEyeLocation();
-        Room.Place place = Room.Place.OUT;
-        for (Room r : k.rooms) {
-            Room.Place here = r.placeOf(eye.getX(), eye.getY(), eye.getZ());
-            if (here.ordinal() < place.ordinal()) place = here;
-        }
-        return place;
+        // Of a private screen only the room counts, never the distance.
+        int radius = store.viewing(s.name()).hidden() ? -1 : runtime.hearRadius;
+        return k.found.placeOf(s, eye.getX(), eye.getY(), eye.getZ(), radius);
     }
 
     public static Audience.Viewer viewer(Player p) {
@@ -241,15 +239,15 @@ public final class Rooms implements Listener, Audience.Seats {
 
     /** Search this screen's room again at the next opportunity, whatever it was before. */
     public void lookAgain(Screen s) {
-        Known k = known(s);
-        k.agreed = null;
-        k.lookAtMs = 0L;
+        known(s).lookAtMs = 0L;
     }
 
     private void lookWhenDue(Screen s) {
         Known k = known(s);
         World world = Bukkit.getWorld(s.world());
         if (world == null || k.looking || System.currentTimeMillis() < k.lookAtMs) return;
+        Viewing viewing = store.viewing(s.name());
+        if (viewing.hidden() && viewing.room() == null) return; // we do not guess a private screen's room
         k.looking = true;
         k.lookAtMs = System.currentTimeMillis() + LOOK_AGAIN_MS;
         double[] middle = RoomSearch.middleOf(s);
@@ -257,9 +255,13 @@ public final class Rooms implements Listener, Audience.Seats {
         Bukkit.getRegionScheduler().runAtFixedRate(plugin, new Location(world, middle[0], middle[1], middle[2]), t -> {
             boolean done = false;
             try {
-                if (search[0] == null) search[0] = new RoomSearch(new WorldBlocks(world), s, k.front, maxBlocks);
+                if (search[0] == null) {
+                    RoomSearch.Blocks blocks = new WorldBlocks(world);
+                    if (viewing.hidden()) blocks = viewing.room().within(blocks);
+                    search[0] = new RoomSearch(blocks, s, k.front, maxBlocks);
+                }
                 done = search[0].step(BLOCKS_PER_TICK);
-                if (done) found(s, k, search[0]);
+                if (done) found(s, k, search[0], viewing);
             } catch (RuntimeException e) {
                 done = true;
                 plugin.getLogger().warning("Could not look for the room of a screen: " + e);
@@ -273,16 +275,15 @@ public final class Rooms implements Listener, Audience.Seats {
         }, 1L, 1L);
     }
 
-    private void found(Screen s, Known k, RoomSearch search) {
-        List<Room> rooms = search.rooms();
-        boolean keep = search.undecided();
-        if (store.viewing(s.name()).hidden()) {
-            // The room of a private screen never grows by itself, so a hole in
-            // the wall does not tell the neighbours.
-            keep = rooms.isEmpty() || (k.agreed != null && !rooms.get(0).isPartOf(k.agreed));
-            if (!keep && k.agreed == null) k.agreed = rooms.get(0);
+    private void found(Screen s, Known k, RoomSearch search, Viewing searchedFor) {
+        Viewing now = store.viewing(s.name());
+        if (now.hidden() != searchedFor.hidden() || now.room() != searchedFor.room()) {
+            k.lookAtMs = 0L; // made private or public meanwhile: this was the search for the other kind
+            return;
         }
-        if (!keep) k.rooms = rooms;
+        Surroundings found = search.surroundings();
+        boolean keep = searchedFor.hidden() ? found.rooms().isEmpty() : k.looked && search.undecided();
+        if (!keep) k.found = found;
         k.looked = true;
         if (search.undecided()) k.lookAtMs = Math.min(k.lookAtMs, System.currentTimeMillis() + REST_MS);
     }
@@ -293,8 +294,8 @@ public final class Rooms implements Listener, Audience.Seats {
             if (!s.world().equals(b.getWorld().getName())) continue;
             Known k = known(s);
             boolean matters = false;
-            for (Room r : k.rooms) matters |= r.touches(b.getX(), b.getY(), b.getZ());
-            if (k.rooms.isEmpty()) {
+            for (Room r : k.found.rooms()) matters |= r.touches(b.getX(), b.getY(), b.getZ());
+            if (!matters && (!k.found.open().isEmpty() || !k.looked)) {
                 matters = Audience.distance(new Audience.Viewer(null, s.world(), b.getX(), b.getY(), b.getZ()), s) <= NEARBY;
             }
             if (matters) k.lookAtMs = Math.min(k.lookAtMs, Math.max(now + AFTER_CHANGE_MS, k.lookedAtMs + REST_MS));

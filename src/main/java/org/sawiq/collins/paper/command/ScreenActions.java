@@ -8,9 +8,12 @@ import org.sawiq.collins.paper.model.Screen;
 import org.sawiq.collins.paper.net.CollinsMessenger;
 import org.sawiq.collins.paper.model.Viewing;
 import org.sawiq.collins.paper.protect.BuildProtection;
+import org.sawiq.collins.paper.room.Audience;
+import org.sawiq.collins.paper.room.PrivateRoom;
 import org.sawiq.collins.paper.room.Room;
 import org.sawiq.collins.paper.room.RoomSearch;
 import org.sawiq.collins.paper.room.Rooms;
+import org.sawiq.collins.paper.room.Surroundings;
 import org.sawiq.collins.paper.selection.SelectionService;
 import org.sawiq.collins.paper.selection.SelectionVisualizer;
 import org.sawiq.collins.paper.state.CollinsRuntimeState;
@@ -44,6 +47,8 @@ import java.util.regex.Pattern;
  */
 public final class ScreenActions {
 
+    /** Within so many blocks of a screen the remote offers to have it heard on the player's side. */
+    private static final int NEAR_SCREEN = 48;
     private static final Pattern SCREEN_NAME_RE = Pattern.compile("^[a-zA-Z0-9_-]{1,32}$");
 
     /** Make screens, and control, change and remove your own. */
@@ -352,7 +357,8 @@ public final class ScreenActions {
         store.put(screen);
         store.setOwner(screen.name(), new ScreenStore.Owner(p.getUniqueId(), p.getName()));
         // Whoever makes a screen stands in front of it.
-        store.setViewing(screen.name(), store.viewing(screen.name()).withFront(sideOf(p, screen)));
+        Viewing viewing = store.viewing(screen.name()).withFront(sideOf(p, screen));
+        store.setViewing(screen.name(), viewing.hidden() ? viewing.withRoom(null) : viewing);
         store.save();
         if (existing != null) plugin.panels().screenRemoved(existing); // old shape may be elsewhere
         plugin.panels().screenChanged(screen);
@@ -364,6 +370,7 @@ public final class ScreenActions {
 
         lang.send(p, "cmd.screen.created", lang.vars("name", name));
         plugin.getLogger().info(p.getName() + " created screen '" + name + "'");
+        if (viewing.hidden()) setPrivate(p, name, true); // it was private: now it is for the room it is in now
         return true;
     }
 
@@ -398,9 +405,9 @@ public final class ScreenActions {
         return store.viewing(s.name());
     }
 
-    /** The screen's closed room(s), empty when it stands in none. */
-    public List<Room> roomsOf(Screen s) {
-        return rooms.roomsOf(s);
+    /** Where the screen is heard. */
+    public Surroundings surroundingsOf(Screen s) {
+        return rooms.surroundingsOf(s);
     }
 
     /** The players in the room who could hear the screen. */
@@ -431,15 +438,16 @@ public final class ScreenActions {
 
         if (on) {
             Room room = rooms.lookNow(p, s);
-            if (room == null) {
+            PrivateRoom kept = room == null ? null : rooms.keep(p.getWorld(), room);
+            if (kept == null) {
                 lang.send(p, "error.private_no_room", lang.vars("name", s.name()));
                 return false;
             }
-            store.setViewing(s.name(), viewing(s).withHidden(true).withFront(room.side()));
+            store.setViewing(s.name(), viewing(s).withRoom(kept).withFront(room.side()));
             rooms.settle(s, room);
             lang.send(p, "cmd.private_on", lang.vars("name", s.name(), "blocks", room.size()));
         } else {
-            store.setViewing(s.name(), viewing(s).withHidden(false));
+            store.setViewing(s.name(), viewing(s).asPublic());
             rooms.lookAgain(s);
             lang.send(p, "cmd.private_off", lang.vars("name", s.name()));
         }
@@ -489,11 +497,32 @@ public final class ScreenActions {
         return true;
     }
 
-    /** A screen from before 1.11.0 does not know its front; somebody pointing the remote at it stands there. */
+    /** A screen from before 1.11.0 does not know its front; whoever uses it where it is heard stands there. */
     public void learnFront(Player p, Screen s) {
         if (viewing(s).front() != 0 || viewing(s).hidden()) return;
-        store.setViewing(s.name(), viewing(s).withFront(sideOf(p, s)));
+        int front = rooms.frontFor(p, s);
+        if (front == 0) return;
+        store.setViewing(s.name(), viewing(s).withFront(front));
         store.save();
+        messenger.requestBroadcastSync();
+    }
+
+    /** Whether the player is near the screen and not, or not only, on the side that hears it. */
+    public boolean onOtherSide(Player p, Screen s) {
+        int side = sideOf(p, s);
+        return side != 0 && side != viewing(s).front() && !viewing(s).hidden()
+                && Audience.distance(Rooms.viewer(p), s) <= NEAR_SCREEN;
+    }
+
+    /**
+     * For its owner, in front of a private screen whose room is not in
+     * screens.yml (any more): gives it the room they are in. Returns whether
+     * they may know of it now.
+     */
+    public boolean giveRoomAgain(Player p, Screen s) {
+        Viewing v = viewing(s);
+        return v.hidden() && v.room() == null && canManage(p, s.name())
+                && (v.front() == 0 || v.front() == sideOf(p, s)) && setPrivate(p, s.name(), true);
     }
 
     // ==================== Playback ====================
@@ -570,6 +599,7 @@ public final class ScreenActions {
         // who has since lost the bypass, does not start for a regular player.
         if (!urlPermitted(p, s.mp4Url())) return false;
 
+        learnFront(p, s);
         SelectionVisualizer.stop(p);
         plugin.startPlaybackAfterProbe(p, s, fromZero);
         return true;
@@ -792,7 +822,7 @@ public final class ScreenActions {
         store.setHearRadius(null);
         store.save();
         messenger.requestBroadcastSync();
-        lang.send(p, "cmd.hear_radius.reset", lang.vars("default", runtime.hearRadius));
+        lang.send(p, "cmd.hear_radius.reset_to", lang.vars("default", runtime.hearRadius));
         plugin.getLogger().info(p.getName() + " radius reset");
     }
 

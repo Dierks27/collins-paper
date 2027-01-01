@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoomSearchTest {
 
-    private static final int MAX = 2_000;
+    static final int MAX = 2_000;
 
     /** Real shapes: a slab in the lower or upper half, and a stair (its step) leaning on one side. */
     private static final BoundingBox LOWER = new BoundingBox(0, 0, 0, 1, 0.5, 1), UPPER = new BoundingBox(0, 0.5, 0, 1, 1, 1);
@@ -25,7 +25,7 @@ class RoomSearchTest {
     private static final int STAIR_EAST = WorldBlocks.sidesOf(List.of(LOWER, new BoundingBox(0.5, 0.5, 0, 1, 1, 1)));
 
     /** Air from y 0 to 40, sky above and below. */
-    private static final class World implements RoomSearch.Blocks {
+    static final class World implements RoomSearch.Blocks {
         final Map<String, Integer> blocks = new HashMap<>();
 
         @Override
@@ -54,21 +54,27 @@ class RoomSearchTest {
     }
 
     /** 4 x 3 in the north wall (z = -1) of the room built by {@link #theater}. */
-    private static final Screen SCREEN = new Screen("tv", "world", 3, 11, -1, 6, 13, -1, (byte) 0, "", false, false, 1f, 720);
+    static final Screen SCREEN = new Screen("tv", "world", 3, 11, -1, 6, 13, -1, (byte) 0, "", false, false, 1f, 720);
 
     /** 10 x 5 x 12 blocks of air, x 0..9, y 10..14, z 0..11. */
-    private static World theater() {
+    static World theater() {
         return new World().room(0, 10, 0, 9, 14, 11);
     }
 
-    private static RoomSearch search(World w, int front) {
+    /** Another closed room behind the screen's wall, x 0..9, y 10..14, z -8..-2. */
+    static World withBedroom(World w) {
+        new World().room(0, 10, -8, 9, 14, -2).blocks.forEach(w.blocks::putIfAbsent);
+        return w;
+    }
+
+    static RoomSearch search(World w, int front) {
         RoomSearch s = new RoomSearch(w, SCREEN, front, MAX);
         int steps = 0;
         while (!s.step(50)) assertTrue(++steps < 1_000, "never ends");
         return s;
     }
 
-    private static Room only(RoomSearch s) {
+    static Room only(RoomSearch s) {
         List<Room> rooms = s.rooms();
         assertEquals(1, rooms.size());
         return rooms.get(0);
@@ -113,19 +119,6 @@ class RoomSearchTest {
         w.room(11, 10, 0, 15, 14, 11).set(10, 10, 5, 0);
         // the second room's walls were laid over the first one's side only
         assertEquals(10 * 5 * 12 + 5 * 5 * 12 + 1, only(search(w, 1)).size());
-    }
-
-    @Test
-    void aRoomIsPartOfWhatItWasUntilItGrows() {
-        World w = theater();
-        Room before = only(search(w, 1));
-        w.set(4, 10, 6, RoomSearch.WALL); // a table
-        assertTrue(only(search(w, 1)).isPartOf(before));
-        w.set(4, 10, 6, 0);
-        assertTrue(only(search(w, 1)).isPartOf(before));
-        w.set(10, 12, 5, 0).set(11, 12, 5, RoomSearch.WALL); // a niche knocked into the wall
-        for (int y = 11; y <= 13; y++) for (int z = 4; z <= 6; z++) if (y != 12 || z != 5) w.set(11, y, z, RoomSearch.WALL);
-        assertFalse(only(search(w, 1)).isPartOf(before));
     }
 
     @Test
@@ -188,10 +181,7 @@ class RoomSearchTest {
         assertEquals(1, only(search(theater(), 0)).side());
 
         // Behind it is another closed room: both, until somebody shows the front.
-        World w = theater();
-        World behind = new World().room(0, 10, -8, 9, 14, -3);
-        behind.blocks.forEach((k, v) -> w.blocks.putIfAbsent(k, v));
-        for (int x = 0; x <= 9; x++) for (int y = 10; y <= 14; y++) w.set(x, y, -2, 0);
+        World w = withBedroom(theater());
         assertEquals(2, search(w, 0).rooms().size());
         assertEquals(-1, only(search(w, -1)).side());
         assertEquals(1, only(search(w, 1)).side());

@@ -95,20 +95,24 @@ public final class CollinsMessenger {
     }
 
     private Told toldTo(Player p) {
+        Told last = lastTold.get(p.getUniqueId());
         List<Audience.Shown> shown = Audience.shownTo(Rooms.viewer(p), store.all(),
-                s -> store.viewing(s.name()), rooms, pictureRadius);
+                s -> store.viewing(s.name()), rooms, pictureRadius,
+                s -> last != null && last.screens().stream().anyMatch(had -> had.screen().name().equals(s.name())));
         // The mod knows one radius for all its screens and switches a screen
         // off beyond it, so it must reach the far corner of any room they are in.
-        double radius = pictureRadius;
+        double radius = pictureRadius + Audience.PICTURE_MARGIN;
         for (Audience.Shown s : shown) {
             if (!rooms.isIn(p.getUniqueId(), s.screen())) continue;
-            double reach = rooms.reachOf(s.screen());
-            radius = Math.max(radius, reach == 0 ? runtime.hearRadius : Math.ceil(reach) + 4);
+            radius = Math.max(radius, Math.ceil(rooms.reachOf(s.screen())) + 4);
         }
         return new Told((int) radius, shown);
     }
 
     private void send(Player player, Told told) {
+        // No mod, or it has not introduced itself yet: the message would be
+        // lost, and must not be remembered as told.
+        if (!player.getListeningPluginChannels().contains("collins:main")) return;
         try {
             List<SyncMessage.Entry> entries = new ArrayList<>();
             for (Audience.Shown shown : told.screens()) entries.add(entry(shown));

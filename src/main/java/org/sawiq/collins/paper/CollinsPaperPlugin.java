@@ -111,6 +111,12 @@ public final class CollinsPaperPlugin extends JavaPlugin implements Listener {
         runtime = new CollinsRuntimeState();
         if (store.globalVolume() != null) runtime.globalVolume = store.globalVolume();
         runtime.hearRadius = store.hearRadius() != null ? store.hearRadius() : defaultHearRadius();
+        // Nobody knows any more how far a video was when the server stopped. One
+        // that is still on starts now, for all: without a start time every client
+        // would begin it at 0:00 whenever the screen comes into its sight.
+        for (Screen s : store.all()) {
+            if (s.playing() && s.mp4Url() != null && !s.mp4Url().isBlank()) runtime.restartPlayback(s.name());
+        }
         selection = new SelectionService();
 
         // Who is in the room with which screen.

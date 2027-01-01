@@ -16,6 +16,7 @@ import org.sawiq.collins.paper.model.Playlist;
 import org.sawiq.collins.paper.model.Screen;
 import org.sawiq.collins.paper.model.Viewing;
 import org.sawiq.collins.paper.room.Room;
+import org.sawiq.collins.paper.room.Surroundings;
 import org.sawiq.collins.paper.state.CollinsRuntimeState;
 import org.sawiq.collins.paper.util.Lang;
 import org.sawiq.collins.paper.util.YouTubeQuality;
@@ -90,6 +91,8 @@ final class RemoteMenu implements InventoryHolder {
     }
 
     void open() {
+        Screen screen = view == View.SCREEN ? ctl.store.get(screenName) : null;
+        if (screen != null && ctl.actions.canManage(player, screenName)) ctl.actions.learnFront(player, screen);
         if (!render()) return;
         player.openInventory(inventory);
         refreshTask = player.getScheduler().runAtFixedRate(ctl.plugin, t -> {
@@ -196,7 +199,7 @@ final class RemoteMenu implements InventoryHolder {
         Map<String, String> radiusVars = lang.vars("value", radius, "default", ctl.plugin.defaultHearRadius());
         set(50, Material.RED_STAINED_GLASS_PANE, false, "remote.list.radius_down", radiusVars, false,
                 c -> ctl.actions.setHearRadius(player, radius - 10));
-        set(51, Material.BELL, false, "remote.list.radius", radiusVars, false,
+        set(51, Material.BELL, false, "remote.list.hear_radius", radiusVars, false,
                 c -> ctl.actions.resetHearRadius(player));
         set(52, Material.LIME_STAINED_GLASS_PANE, false, "remote.list.radius_up", radiusVars, false,
                 c -> ctl.actions.setHearRadius(player, radius == 1 ? 10 : radius + 10));
@@ -266,6 +269,11 @@ final class RemoteMenu implements InventoryHolder {
         set(6, hidden ? Material.TINTED_GLASS : Material.GLASS, hidden,
                 hidden ? "remote.screen.private_on" : "remote.screen.private_off", vars, true,
                 c -> ctl.actions.setPrivate(player, name, !hidden));
+        if (ctl.actions.onOtherSide(player, s)) {
+            set(2, Material.COMPASS, false,
+                    ctl.actions.viewing(s).front() == 0 ? "remote.screen.front_unknown" : "remote.screen.front_other", vars, true,
+                    c -> ctl.actions.setFront(player, name));
+        }
         renderSpeakers(s);
     }
 
@@ -295,10 +303,11 @@ final class RemoteMenu implements InventoryHolder {
 
     /** "heard in this room only", or how far without one. */
     private String roomLine(Screen s) {
-        if (ctl.actions.roomsOf(s).isEmpty()) {
+        Surroundings around = ctl.actions.surroundingsOf(s);
+        if (around.rooms().isEmpty() || !around.open().isEmpty()) {
             return lang.tr("remote.room_none", lang.vars("radius", ctl.runtime.hearRadius));
         }
-        int blocks = ctl.actions.roomsOf(s).stream().mapToInt(Room::size).sum();
+        int blocks = around.rooms().stream().mapToInt(Room::size).sum();
         return lang.tr("remote.room_line", lang.vars("blocks", blocks));
     }
 

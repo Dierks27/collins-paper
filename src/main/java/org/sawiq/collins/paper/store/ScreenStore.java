@@ -5,6 +5,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.sawiq.collins.paper.model.Screen;
 import org.sawiq.collins.paper.model.Viewing;
+import org.sawiq.collins.paper.room.PrivateRoom;
 import org.sawiq.collins.paper.util.YouTubeQuality;
 
 import java.io.File;
@@ -182,8 +183,17 @@ public final class ScreenStore {
             } catch (IllegalArgumentException e) {
                 logger.warning("screens.yml: screen '" + name + "' has a broken speaker; everybody hears it.");
             }
+            PrivateRoom room = null;
+            boolean hidden = cfg.getBoolean(path + "private", false);
+            try {
+                if (hidden) room = PrivateRoom.fromText(cfg.getString(path + "privateRoom", ""));
+            } catch (IllegalArgumentException e) {
+                logger.warning("screens.yml: the room of the private screen '" + name + "' is missing or broken;"
+                        + " nobody is shown the screen until its owner points the TV Remote at it in the room.");
+            }
             setViewing(name, new Viewing(
-                    cfg.getBoolean(path + "private", false),
+                    hidden,
+                    room,
                     speaker,
                     speaker == null ? "" : cfg.getString(path + "speakerName", "?"),
                     Integer.signum(cfg.getInt(path + "front", 0))));
@@ -226,6 +236,7 @@ public final class ScreenStore {
             // uses none of it looks as before.
             Viewing viewing = viewing(s.name());
             if (viewing.hidden()) cfg.set(path + "private", true);
+            if (viewing.room() != null) cfg.set(path + "privateRoom", viewing.room().toText());
             if (viewing.speaker() != null) {
                 cfg.set(path + "speaker", viewing.speaker().toString());
                 cfg.set(path + "speakerName", viewing.speakerName());

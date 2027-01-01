@@ -23,6 +23,7 @@ class AudienceTest {
 
     private final Map<String, Viewing> viewings = new HashMap<>();
     private final Set<String> seats = new HashSet<>();
+    private final Set<Screen> had = new HashSet<>();
     private final Set<UUID> modded = new HashSet<>(Set.of(ANN, BEN, CAT));
 
     private static Screen screen(String name, String world, int x) {
@@ -45,7 +46,7 @@ class AudienceTest {
         };
         StringBuilder out = new StringBuilder();
         for (Audience.Shown s : Audience.shownTo(new Viewer(player, world, x, 64, 1), List.of(screens),
-                s -> viewings.getOrDefault(s.name(), Viewing.DEFAULT), there, PICTURE)) {
+                s -> viewings.getOrDefault(s.name(), Viewing.DEFAULT), there, PICTURE, had::contains)) {
             out.append(s.screen().name()).append(s.heard() ? "+ " : "- ");
         }
         return out.toString().trim();
@@ -69,6 +70,19 @@ class AudienceTest {
     }
 
     @Test
+    void walkingAlongTheEdgeDoesNotSwitchThePictureOffAndOn() {
+        // The middle of the screen is at 2; the picture comes at 48 blocks and goes at 64.
+        assertEquals("", sent(CAT, "world", 51, tv));
+        assertEquals("tv-", sent(CAT, "world", 49, tv));
+        had.add(tv);
+        assertEquals("tv-", sent(CAT, "world", 51, tv));
+        assertEquals("tv-", sent(CAT, "world", 65, tv));
+        assertEquals("", sent(CAT, "world", 67, tv));
+        viewings.put("tv", Viewing.DEFAULT.withRoom(null));
+        assertEquals("", sent(CAT, "world", 2, tv), "no such margin for a private one");
+    }
+
+    @Test
     void onlyScreensOfTheSameWorld() {
         Screen other = screen("other", "games", 0);
         assertEquals("tv-", sent(CAT, "world", 2, tv, other));
@@ -79,11 +93,11 @@ class AudienceTest {
 
     @Test
     void aPrivateScreenIsToldToItsRoomAlone() {
-        viewings.put("tv", Viewing.DEFAULT.withHidden(true));
+        viewings.put("tv", Viewing.DEFAULT.withRoom(null));
         assertEquals("tv+", sent(ANN, "world", 2, tv));
         assertEquals("", sent(CAT, "world", 2, tv));
         // Also when it has a speaker, and the speaker is outside.
-        viewings.put("tv", Viewing.DEFAULT.withHidden(true).withSpeaker(CAT, "Cat"));
+        viewings.put("tv", Viewing.DEFAULT.withRoom(null).withSpeaker(CAT, "Cat"));
         assertEquals("", sent(CAT, "world", 2, tv));
         assertEquals("tv+", sent(ANN, "world", 2, tv));
     }

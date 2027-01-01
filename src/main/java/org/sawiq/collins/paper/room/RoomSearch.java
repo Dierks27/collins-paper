@@ -63,6 +63,7 @@ public final class RoomSearch {
     private final int maxBlocks;
     private final double[] middle;
     private final List<Side> sides = new ArrayList<>();
+    private final Set<Integer> wanted;
 
     /**
      * @param front     the side to look on, or 0 to try both
@@ -72,10 +73,11 @@ public final class RoomSearch {
         this.blocks = blocks;
         this.maxBlocks = maxBlocks;
         this.middle = middleOf(screen);
+        this.wanted = front == 0 ? Set.of(-1, 1) : Set.of(front);
         // One block out; two when something like a pane of glass covers the screen.
         for (int out = 1; out <= 2 && sides.isEmpty(); out++) {
             for (int side = -1; side <= 1; side += 2) {
-                if (front != 0 && front != side) continue;
+                if (!wanted.contains(side)) continue;
                 int[] start = startOf(screen, side, out);
                 if (start != null) sides.add(new Side(side, start));
             }
@@ -158,9 +160,19 @@ public final class RoomSearch {
         return rooms;
     }
 
-    /** No closed room, but part of the surroundings was not loaded: try again later. */
+    /** The closed rooms, and the sides that look into none. */
+    public Surroundings surroundings() {
+        Set<Integer> open = new HashSet<>();
+        for (Side s : sides) {
+            if (s.state != State.CLOSED) open.add(s.side);
+        }
+        // Everything before the screen is built over: no side to look from.
+        return new Surroundings(rooms(), sides.isEmpty() ? wanted : open);
+    }
+
+    /** Part of the surroundings was not loaded: try again later. */
     public boolean undecided() {
-        return rooms().isEmpty() && sides.stream().anyMatch(s -> s.state == State.UNLOADED);
+        return sides.stream().anyMatch(s -> s.state == State.UNLOADED);
     }
 
     /**
@@ -176,6 +188,12 @@ public final class RoomSearch {
     /** The middle of the screen, as the client mod reckons it for the radius. */
     public static double[] middleOf(Screen s) {
         return new double[]{(s.x1() + s.x2() + 1) * 0.5, (s.y1() + s.y2() + 1) * 0.5, (s.z1() + s.z2() + 1) * 0.5};
+    }
+
+    /** From the middle of the screen, as the client mod measures it. */
+    public static double distance(Screen s, double x, double y, double z) {
+        double[] m = middleOf(s);
+        return Math.sqrt(Math.pow(x - m[0], 2) + Math.pow(y - m[1], 2) + Math.pow(z - m[2], 2));
     }
 
     /** The side of the screen a position is on, -1 or +1. */
@@ -194,15 +212,15 @@ public final class RoomSearch {
         return ((long) x & 0x3FFFFFF) << 38 | ((long) z & 0x3FFFFFF) << 12 | (y & 0xFFF);
     }
 
-    private static int x(long key) {
+    static int x(long key) {
         return (int) (key >> 38);
     }
 
-    private static int y(long key) {
+    static int y(long key) {
         return (int) (key << 52 >> 52);
     }
 
-    private static int z(long key) {
+    static int z(long key) {
         return (int) (key << 26 >> 38);
     }
 }

@@ -29,11 +29,6 @@ public record Room(int side, Set<Long> cells, Set<Long> edges, double reach) {
         return cells.contains(RoomSearch.key(x, y, z));
     }
 
-    /** Whether nobody is in this room who was not in {@code other}: the same one, or a part of it. */
-    public boolean isPartOf(Room other) {
-        return side == other.side && other.cells.containsAll(cells);
-    }
-
     public int size() {
         return cells.size();
     }

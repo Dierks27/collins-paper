@@ -91,12 +91,13 @@ Needs nothing new on the client: the mod 1.6.0 is enough.
   so an archway makes two rooms one. It looks again every half minute and soon
   after a block changed.
 - **No closed room** (a screen outdoors, a gap in the wall, a hall of more than
-  `sound.maxRoomBlocks` blocks of air): it is heard `sound.radius` blocks far,
-  24 as shipped. Before 1.11.0 every screen was heard 100 blocks far, through
-  walls.
+  `sound.maxRoomBlocks` blocks of air): it is heard on that side of the screen,
+  `sound.radius` blocks far, 24 as shipped. Before 1.11.0 every screen was heard
+  100 blocks far, through walls.
 - **Outside the room** but within `sound.pictureRadius` (48 blocks) players see
-  the picture without sound. Farther away, and in other worlds, they are not
-  told of the screen.
+  the picture without sound; once they have it, they keep it until 16 blocks
+  farther away. Beyond that, and in other worlds, they are not told of the
+  screen.
 - **Stepping out** keeps the sound for `sound.graceSeconds` (4), and in the
   doorway everything stays as it was. Coming back does not start the video
   over. Teleporting away ends it at once.
@@ -104,8 +105,13 @@ Needs nothing new on the client: the mod 1.6.0 is enough.
   (1240 blocks)" or "No closed room: heard 24 blocks far".
 - **The front.** In a wall between two rooms the video shows on both sides; the
   room in front is the one that hears it. The front is the side you stood on
-  when you made the screen or, for an older one, when you first pointed the
-  remote at it. `/collins front <screen>` changes it to the side you are on.
+  when you made the screen. An older screen is heard on both sides until
+  somebody opens its menu or starts a video while in its closed room (or near
+  it, where neither side has one). On the other side, or as long as the front
+  is not known, the screen's menu shows a compass: click it, and the screen is
+  heard where you stand. `/collins front <screen>` does the same.
+- **After a restart** a video that was on starts from the beginning, at the same
+  time for everybody.
 
 **One speaker.** When two people watch at two computers in one real room, both
 computers play the sound and it echoes. In the TV Remote's screen menu the
@@ -123,11 +129,13 @@ name, nothing in `/collins list`, the remote's list or the tab key, and no
 panel on the back of its wall.
 
 - It needs a closed room; without one it is refused.
-- The room as it was when you made the screen private is the one that counts. It
-  does not grow through a hole somebody makes in the wall later. After
-  enlarging the room, turn private off and on again.
-- After a restart the room is looked for anew. If its wall is open to the
-  outside then, nobody is shown the screen until the gap is closed.
+- The room as it was when you made the screen private is the one that counts,
+  also after a restart: it is kept in `screens.yml`. A hole somebody makes in
+  the wall later lets nobody in on it, neither the room next door nor the open
+  air. Furniture may come and go.
+- After enlarging the room, turn private off and on again.
+- Should that entry in `screens.yml` be lost, nobody is shown the screen until
+  its owner points the remote at it, standing in the room.
 - Whoever may manage it can still use the commands by typing its name, e.g.
   `/collins private <screen> off` from anywhere.
 - A new screen is not private until you make it so; do that before you put a
