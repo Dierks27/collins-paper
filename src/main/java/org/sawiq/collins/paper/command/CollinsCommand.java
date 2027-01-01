@@ -204,6 +204,7 @@ public final class CollinsCommand implements TabExecutor {
             case "list" -> {
                 lang.send(p, "cmd.screens.header");
                 for (Screen s : store.all()) {
+                    if (!actions.mayKnow(p, s)) continue;
                     lang.send(p, "cmd.screens.item", lang.vars(
                             "name", s.name(),
                             "title", actions.titleOf(s).isEmpty() ? "-" : actions.titleOf(s),
@@ -223,6 +224,36 @@ public final class CollinsCommand implements TabExecutor {
             case "name" -> {
                 if (args.length < 3) { usage(p, "/collins name <screen> <name...|reset>"); return true; }
                 actions.nameVideo(p, args[1], String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)));
+                return true;
+            }
+
+            case "private" -> {
+                if (args.length < 3 || !(args[2].equalsIgnoreCase("on") || args[2].equalsIgnoreCase("off"))) {
+                    usage(p, "/collins private <screen> on|off");
+                    return true;
+                }
+                actions.setPrivate(p, args[1], args[2].equalsIgnoreCase("on"));
+                return true;
+            }
+
+            case "speaker" -> {
+                if (args.length < 3) { usage(p, "/collins speaker <screen> <player|everybody>"); return true; }
+                if (args[2].equalsIgnoreCase("everybody")) {
+                    actions.setSpeaker(p, args[1], null);
+                    return true;
+                }
+                Player speaker = Bukkit.getPlayerExact(args[2]);
+                if (speaker == null || !p.canSee(speaker)) {
+                    lang.send(p, "error.player_not_found", lang.vars("name", args[2]));
+                    return true;
+                }
+                actions.setSpeaker(p, args[1], speaker);
+                return true;
+            }
+
+            case "front" -> {
+                if (args.length < 2) { usage(p, "/collins front <screen>"); return true; }
+                actions.setFront(p, args[1]);
                 return true;
             }
 
@@ -302,7 +333,7 @@ public final class CollinsCommand implements TabExecutor {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (!(sender instanceof Player)) return List.of();
+        if (!(sender instanceof Player p)) return List.of();
 
         if (args.length == 1) {
             return startsWith(args[0], List.of(
@@ -311,24 +342,20 @@ public final class CollinsCommand implements TabExecutor {
                     "loop", "quality",
                     "seek", "back",
                     "volume", "radius",
-                    "remove", "list", "playlist", "name", "owner", "panel", "remote"
+                    "remove", "list", "playlist", "name", "speaker", "private", "front", "owner", "panel", "remote"
             ));
         }
 
         if (args.length == 2) {
             String sub = args[0].toLowerCase(Locale.ROOT);
-            if (sub.equals("seturl") || sub.equals("play") || sub.equals("stop") || sub.equals("pause") || sub.equals("resume") || sub.equals("loop") || sub.equals("quality") || sub.equals("remove") || sub.equals("seek") || sub.equals("back") || sub.equals("owner") || sub.equals("name")) {
-                List<String> names = new ArrayList<>();
-                for (Screen s : store.all()) names.add(s.name());
-                return startsWith(args[1], names);
+            if (sub.equals("seturl") || sub.equals("play") || sub.equals("stop") || sub.equals("pause") || sub.equals("resume") || sub.equals("loop") || sub.equals("quality") || sub.equals("remove") || sub.equals("seek") || sub.equals("back") || sub.equals("owner") || sub.equals("name") || sub.equals("speaker") || sub.equals("private") || sub.equals("front")) {
+                return startsWith(args[1], actions.namesFor(p));
             }
             if (sub.equals("volume") || sub.equals("radius")) {
                 return startsWith(args[1], List.of("set", "reset"));
             }
             if (sub.equals("playlist")) {
-                List<String> names = new ArrayList<>();
-                for (Screen s : store.all()) names.add(s.name());
-                return startsWith(args[1], names);
+                return startsWith(args[1], actions.namesFor(p));
             }
         }
 
@@ -343,15 +370,26 @@ public final class CollinsCommand implements TabExecutor {
         }
 
         if (args.length == 3 && args[0].equalsIgnoreCase("panel")) {
-            List<String> names = new ArrayList<>();
-            for (Screen s : store.all()) names.add(s.name());
-            return startsWith(args[2], names);
+            return startsWith(args[2], actions.namesFor(p));
         }
 
         if (args.length == 3 && args[0].equalsIgnoreCase("owner")) {
             List<String> names = new ArrayList<>(List.of("none"));
             for (Player online : Bukkit.getOnlinePlayers()) names.add(online.getName());
             return startsWith(args[2], names);
+        }
+
+        if (args.length == 3 && args[0].equalsIgnoreCase("speaker")) {
+            List<String> names = new ArrayList<>(List.of("everybody"));
+            Screen s = store.get(args[1]);
+            if (s != null && actions.mayKnow(p, s)) {
+                for (Player there : actions.listeners(p, s)) names.add(there.getName());
+            }
+            return startsWith(args[2], names);
+        }
+
+        if (args.length == 3 && args[0].equalsIgnoreCase("private")) {
+            return startsWith(args[2], List.of("on", "off"));
         }
 
         if (args.length == 3 && args[0].equalsIgnoreCase("loop")) {

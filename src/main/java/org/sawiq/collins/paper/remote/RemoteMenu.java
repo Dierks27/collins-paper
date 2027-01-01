@@ -10,9 +10,12 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
 import org.sawiq.collins.paper.command.ScreenActions;
 import org.sawiq.collins.paper.model.Playlist;
 import org.sawiq.collins.paper.model.Screen;
+import org.sawiq.collins.paper.model.Viewing;
+import org.sawiq.collins.paper.room.Room;
 import org.sawiq.collins.paper.state.CollinsRuntimeState;
 import org.sawiq.collins.paper.util.Lang;
 import org.sawiq.collins.paper.util.YouTubeQuality;
@@ -23,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -42,6 +46,8 @@ final class RemoteMenu implements InventoryHolder {
     private static final int PAGE_SIZE = 45;
     private static final long CONFIRM_MS = 5000L;
     private static final int SEEK_SECONDS = 30;
+    /** First slot of the row with the players' heads. */
+    private static final int SPEAKERS = 27;
     private static final java.util.Set<String> SHOWS_OWNER = java.util.Set.of("remote.list.screen", "remote.screen.info");
     private static final java.util.Set<String> RENAMEABLE = java.util.Set.of("remote.playlist.entry", "remote.playlist.entry_current");
 
@@ -75,7 +81,7 @@ final class RemoteMenu implements InventoryHolder {
             case SCREEN -> lang.tr("remote.screen.title", lang.vars("name", screenName));
             case PLAYLIST -> lang.tr("remote.playlist.title", lang.vars("name", screenName));
         };
-        this.inventory = Bukkit.createInventory(this, view == View.SCREEN ? 27 : 54, RemoteItem.text(title));
+        this.inventory = Bukkit.createInventory(this, view == View.SCREEN ? 36 : 54, RemoteItem.text(title));
     }
 
     @Override
@@ -126,9 +132,10 @@ final class RemoteMenu implements InventoryHolder {
             case LIST -> renderList();
             case SCREEN, PLAYLIST -> {
                 Screen s = ctl.store.get(screenName);
-                if (s == null || !ctl.actions.canManage(player, screenName)) {
+                if (s == null || !ctl.actions.canManage(player, screenName) || !ctl.actions.mayKnow(player, s)) {
                     // Removed (by this menu or by someone else) while we were
-                    // looking at it, or handed to another owner.
+                    // looking at it, or handed to another owner; or it is
+                    // private and we left its room.
                     ctl.later(player, () -> new RemoteMenu(ctl, player, View.LIST, null).open());
                     return false;
                 }
@@ -146,8 +153,9 @@ final class RemoteMenu implements InventoryHolder {
 
     private void renderList() {
         // Admins see every screen; everyone else the ones they can manage.
+        // A private one is listed only in its own room.
         List<Screen> screens = new ArrayList<>(ctl.store.all());
-        screens.removeIf(s -> !ctl.actions.canManage(player, s.name()));
+        screens.removeIf(s -> !ctl.actions.canManage(player, s.name()) || !ctl.actions.mayKnow(player, s));
         screens.sort(Comparator.comparing(s -> s.name().toLowerCase()));
         page = clampPage(page, screens.size());
 
@@ -185,7 +193,7 @@ final class RemoteMenu implements InventoryHolder {
                 c -> ctl.actions.setGlobalVolume(player, step(volume, 0.1f)));
 
         int radius = ctl.runtime.hearRadius;
-        Map<String, String> radiusVars = lang.vars("value", radius);
+        Map<String, String> radiusVars = lang.vars("value", radius, "default", ctl.plugin.defaultHearRadius());
         set(50, Material.RED_STAINED_GLASS_PANE, false, "remote.list.radius_down", radiusVars, false,
                 c -> ctl.actions.setHearRadius(player, radius - 10));
         set(51, Material.BELL, false, "remote.list.radius", radiusVars, false,
@@ -253,6 +261,45 @@ final class RemoteMenu implements InventoryHolder {
                 c -> ctl.actions.setLoop(player, name, !s.loop()));
         set(25, Material.SPYGLASS, false, "remote.screen.quality", vars, true,
                 c -> ctl.actions.setQuality(player, name, nextQuality(s.youtubeQuality(), c.isRightClick() ? -1 : 1)));
+
+        boolean hidden = ctl.actions.viewing(s).hidden();
+        set(6, hidden ? Material.TINTED_GLASS : Material.GLASS, hidden,
+                hidden ? "remote.screen.private_on" : "remote.screen.private_off", vars, true,
+                c -> ctl.actions.setPrivate(player, name, !hidden));
+        renderSpeakers(s);
+    }
+
+    /** The bottom row, who hears the screen: everybody, or the one whose head is clicked. */
+    private void renderSpeakers(Screen s) {
+        String name = s.name();
+        Viewing viewing = ctl.actions.viewing(s);
+        UUID speaker = viewing.speaker();
+        boolean away = speaker != null && !ctl.actions.canHear(speaker, s);
+
+        set(SPEAKERS, Material.JUKEBOX, speaker == null,
+                speaker == null ? "remote.screen.everybody_on" : away ? "remote.screen.everybody_away" : "remote.screen.everybody",
+                lang.vars("player", viewing.speakerName()), true, c -> ctl.actions.setSpeaker(player, name, null));
+
+        List<Player> there = new ArrayList<>(ctl.actions.listeners(player, s));
+        // More heads than places: the speaker and the one with the remote are always there.
+        there.sort(Comparator.comparing(p -> !(p.getUniqueId().equals(speaker) || p.equals(player))));
+        for (int i = 0; i < Math.min(there.size(), inventory.getSize() - SPEAKERS - 1); i++) {
+            Player p = there.get(i);
+            boolean chosen = p.getUniqueId().equals(speaker);
+            int slot = SPEAKERS + 1 + i;
+            set(slot, Material.PLAYER_HEAD, chosen, chosen ? "remote.screen.speaker_on" : "remote.screen.speaker",
+                    lang.vars("player", p.getName()), true, c -> ctl.actions.setSpeaker(player, name, p));
+            drawing[slot].editMeta(SkullMeta.class, m -> m.setPlayerProfile(p.getPlayerProfile()));
+        }
+    }
+
+    /** "heard in this room only", or how far without one. */
+    private String roomLine(Screen s) {
+        if (ctl.actions.roomsOf(s).isEmpty()) {
+            return lang.tr("remote.room_none", lang.vars("radius", ctl.runtime.hearRadius));
+        }
+        int blocks = ctl.actions.roomsOf(s).stream().mapToInt(Room::size).sum();
+        return lang.tr("remote.room_line", lang.vars("blocks", blocks));
     }
 
     private void renderPlaylist(Screen s) {
@@ -350,6 +397,7 @@ final class RemoteMenu implements InventoryHolder {
                 lore.add(0, RemoteItem.text(lang.tr("remote.title_line", vars)));
             }
             lore.add(RemoteItem.text(lang.tr("remote.owner_line", vars)));
+            lore.add(RemoteItem.text(vars.get("room")));
         }
         if (RENAMEABLE.contains(key) && !removeMode) {
             lore.add(RemoteItem.text(lang.tr("remote.playlist.rename_hint", vars)));
@@ -386,6 +434,7 @@ final class RemoteMenu implements InventoryHolder {
                 "quality", YouTubeQuality.display(s.youtubeQuality()),
                 "owner", owner == null ? lang.raw("remote.none") : owner.name(),
                 "title", ctl.actions.titleOf(s),
+                "room", roomLine(s),
                 "world", s.world(),
                 "x1", s.x1(), "y1", s.y1(), "z1", s.z1(),
                 "x2", s.x2(), "y2", s.y2(), "z2", s.z2(),

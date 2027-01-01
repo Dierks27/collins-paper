@@ -257,7 +257,11 @@ public final class PanelManager implements Listener {
         if (st.enabled()) {
             for (Screen s : store.all()) {
                 if (!world.getName().equals(s.world())) continue;
-                for (Panel p : PanelGeometry.panels(s, st.offset(), st.depth())) {
+                List<Panel> panels = PanelGeometry.panels(s, st.offset(), st.depth());
+                // A private screen shows nothing on the back of its wall.
+                var viewing = store.viewing(s.name());
+                if (viewing.hidden() && viewing.front() != 0) panels = List.of(panels.get(viewing.front() < 0 ? 0 : 1));
+                for (Panel p : panels) {
                     if (chunkOf(p.anchorBlockX()) == cx && chunkOf(p.anchorBlockZ()) == cz) {
                         expectedKeys.add(key(s.name(), p.side().name()));
                         expectedPanels.add(p);

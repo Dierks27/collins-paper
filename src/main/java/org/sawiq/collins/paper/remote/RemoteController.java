@@ -198,9 +198,19 @@ public final class RemoteController implements Listener {
         if (leftClick) return;
 
         Screen looked = findLookedAt(p);
+        if (looked != null && !actions.mayKnow(p, looked)) {
+            // A private screen whose wall is open and whose room nobody
+            // remembers: its owner, who sees it, is told why it is dark.
+            if (actions.canManage(p, looked.name()) && actions.roomsOf(looked).isEmpty()) {
+                lang.send(p, "error.private_dark", lang.vars("name", looked.name()));
+                return;
+            }
+            looked = null;
+        }
         if (looked != null) {
             // Someone else's screen: say whose it is instead of opening it.
             if (actions.requireOwnScreen(p, looked.name()) == null) return;
+            actions.learnFront(p, looked);
             new RemoteMenu(this, p, RemoteMenu.View.SCREEN, looked.name()).open();
         } else {
             new RemoteMenu(this, p, RemoteMenu.View.LIST, null).open();
@@ -313,8 +323,10 @@ public final class RemoteController implements Listener {
     private void askScreenName(Player p) {
         ask(p, "remote.new.name_prompt", (player, name) -> {
             if (!isSelecting(player)) return;
-            if (store.get(name) != null) {
-                lang.send(player, "remote.new.name_taken", lang.vars("name", name));
+            Screen taken = store.get(name);
+            if (taken != null) {
+                lang.send(player, actions.mayKnow(player, taken) ? "remote.new.name_taken" : "error.name_unavailable",
+                        lang.vars("name", name));
                 askScreenName(player);
                 return;
             }

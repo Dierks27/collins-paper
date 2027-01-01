@@ -68,7 +68,10 @@ For an admin group that is not op, e.g. LuckPerms:
 - `/collins loop <screen> on|off` - replay when the video ends (default off). With a playlist on the screen, the whole playlist starts over instead.
 - `/collins quality <screen> [auto|360|480|720|1080|1440|2160]`.
 - `/collins seek <screen> <seconds>`, `/collins back <screen> <seconds>`.
-- `/collins volume set <0..2>|reset`, `/collins radius set <1..512>|reset` (admins; both are server-wide).
+- `/collins speaker <screen> <player|everybody>` - whose computer plays the sound (see "Who hears a screen").
+- `/collins private <screen> on|off` - tell nobody outside the room of this screen.
+- `/collins front <screen>` - the room on your side of the screen is the one that hears it.
+- `/collins volume set <0..2>|reset`, `/collins radius set <1..512>|reset` (admins; both are server-wide and kept over a restart).
 - `/collins playlist <screen> add <url>|remove <index>|play [index]|next|prev|list|clear|loop on|off|enable|disable`.
 - `/collins list`, `/collins remove <screen>`.
 - `/collins name <screen> <name...>` - name the video on the screen; `reset` goes back to the video's own title.
@@ -76,6 +79,66 @@ For an admin group that is not op, e.g. LuckPerms:
 - `/collins owner <screen> [player|none]` - show the owner; admins can change it.
 - `/collins panel refresh [screen]` - admins: re-read `screens.panel` from `config.yml` and rebuild the panels of one screen or all (see below).
 - `/collins remote [player]` - hand out a TV Remote (see below).
+
+## Who hears a screen
+
+Needs nothing new on the client: the mod 1.6.0 is enough.
+
+- **The room, and nobody else.** A screen is heard by everybody in the closed
+  room it stands in. The plugin finds the room by itself, from the air in
+  front of the screen outward. Doors, gates, trapdoors, windows and fences
+  count as walls, **also when they stand open**; a gap in the wall does not,
+  so an archway makes two rooms one. It looks again every half minute and soon
+  after a block changed.
+- **No closed room** (a screen outdoors, a gap in the wall, a hall of more than
+  `sound.maxRoomBlocks` blocks of air): it is heard `sound.radius` blocks far,
+  24 as shipped. Before 1.11.0 every screen was heard 100 blocks far, through
+  walls.
+- **Outside the room** but within `sound.pictureRadius` (48 blocks) players see
+  the picture without sound. Farther away, and in other worlds, they are not
+  told of the screen.
+- **Stepping out** keeps the sound for `sound.graceSeconds` (4), and in the
+  doorway everything stays as it was. Coming back does not start the video
+  over. Teleporting away ends it at once.
+- The screen's menu and the list say what was found: "Heard only in its room
+  (1240 blocks)" or "No closed room: heard 24 blocks far".
+- **The front.** In a wall between two rooms the video shows on both sides; the
+  room in front is the one that hears it. The front is the side you stood on
+  when you made the screen or, for an older one, when you first pointed the
+  remote at it. `/collins front <screen>` changes it to the side you are on.
+
+**One speaker.** When two people watch at two computers in one real room, both
+computers play the sound and it echoes. In the TV Remote's screen menu the
+bottom row shows a jukebox (everybody hears it) and the heads of the players
+in the room: click a head, and only that player's computer plays the sound
+while the others see the picture. It changes at once, the video runs on, and
+the choice is kept. When that player leaves the room or the server, everybody in
+the room hears the screen until they are back: better than silence nobody can
+explain. Only players with the client mod are offered.
+
+**Private screens.** Stand in the room and click the glass in the screen's menu
+(or `/collins private <screen> on`). From then on nobody outside that room is
+told of the screen, not even its owner or an admin: no picture, no sound, no
+name, nothing in `/collins list`, the remote's list or the tab key, and no
+panel on the back of its wall.
+
+- It needs a closed room; without one it is refused.
+- The room as it was when you made the screen private is the one that counts. It
+  does not grow through a hole somebody makes in the wall later. After
+  enlarging the room, turn private off and on again.
+- After a restart the room is looked for anew. If its wall is open to the
+  outside then, nobody is shown the screen until the gap is closed.
+- Whoever may manage it can still use the commands by typing its name, e.g.
+  `/collins private <screen> off` from anywhere.
+- A new screen is not private until you make it so; do that before you put a
+  video on it.
+- An older plugin version knows nothing of private screens: after going back to
+  1.10.0 they show and sound as all others do, and the choices of this chapter
+  are dropped from `screens.yml`.
+
+Settings are in `sound` in `config.yml` (added to an existing file on the first
+start). The server-wide volume and hear radius somebody sets are kept in
+`screens.yml`; `reset` goes back to 1.0 and to `sound.radius`.
 
 ## Video names
 
@@ -172,8 +235,8 @@ code as the commands, and it needs nothing on the client beyond the mod.
 
 - **Right-click while looking at a screen** (up to 200 blocks away): that
   screen's menu. Play / Pause / Resume / Stop, back and forward 30 seconds,
-  loop, YouTube quality, Set URL, the playlist, and Remove screen (click
-  twice).
+  loop, YouTube quality, Set URL, the playlist, who hears it, private, and
+  Remove screen (click twice).
 - **Right-click anywhere else**: the list of your screens (admins: all
   screens), with a New screen button and, for admins, the server-wide global
   volume and hear radius.
@@ -206,6 +269,8 @@ on or off; existing remotes follow the setting the same way as the model.
   permission `collins.url.any` for everything else).
 - The TV Remote item and its menus (`/collins remote`), with a custom model.
 - Videos show by name: the site's title, or a name a player gives them.
+- A screen is heard in its room and nowhere else, one player's computer can be
+  the speaker, and a screen can be private.
 - A visible panel over every screen, for players with and without the mod.
 - Ported to Paper 26.3 (paper-api 26.3.build.230-stable, Java 25).
 - The Modrinth update checker is off by default (`updates.check_modrinth` in

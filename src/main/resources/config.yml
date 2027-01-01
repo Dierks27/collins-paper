@@ -74,6 +74,30 @@ screens:
     offset: 0.001
     brightness: -1
 
+# EN: Who hears a screen (since 1.11.0). A screen is heard in the closed room
+#     it stands in and nowhere else. The plugin finds the room by itself:
+#     doors, gates, trapdoors and windows count as walls, also when open.
+#     radius: how far a screen is heard, in blocks, where it stands in no
+#         closed room. Setting it with the TV Remote or /collins radius wins
+#         over this value and is kept in screens.yml.
+#     pictureRadius: how near players outside the room still see the picture,
+#         without sound. A private screen shows them nothing.
+#     maxRoomBlocks: with more blocks of air than this it is no room.
+#     graceSeconds: how long the sound goes on for somebody who left the room,
+#         so that stepping out and in again does not start anything over.
+# RU: Кто слышит экран (с 1.11.0). Экран слышно в закрытой комнате, где он
+#     стоит, и больше нигде. Двери, калитки, люки и окна считаются стенами,
+#     даже открытые.
+#     radius: на сколько блоков слышно экран вне закрытой комнаты.
+#     pictureRadius: на каком расстоянии снаружи ещё видна картинка без звука.
+#     maxRoomBlocks: если воздуха больше, это уже не комната.
+#     graceSeconds: сколько секунд звук ещё слышен после выхода из комнаты.
+sound:
+  radius: 24
+  pictureRadius: 48
+  maxRoomBlocks: 40000
+  graceSeconds: 4
+
 video:
   # EN: Default max YouTube quality for newly created screens.
   #     Use 0 for auto, or one of: 360, 480, 720, 1080, 1440, 2160.
